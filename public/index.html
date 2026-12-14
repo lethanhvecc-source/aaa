@@ -123,7 +123,7 @@
 </head>
 <body>
     <h1>🎯 Giao Diện Theo Dõi Tổng Hợp</h1>
-    <div class="subtitle">Tính Tỉ lệ thắng siêu việt (Dựa trên số Người Tham Gia)</div>
+    <div class="subtitle">Tính Tỉ lệ thắng siêu việt (Dựa trên số Người Tham Gia) · <b id="verTag">v2026-12-14 giao diện mới</b></div>
 
     <div class="control-group">
         <div class="input-box">
@@ -549,7 +549,8 @@
                     const ms = Math.round(performance.now() - t0);
                     if (r.ok) {
                         const body = await r.text();
-                        lines.push(`✅ ${url}\n    OK (${Math.round(body.length / 1024)} KB, ${ms} ms)`);
+                        const iso = body.match(/data-countdown[\w-]*=["'](\d{4}-\d{2}-\d{2}T[^"']+)["']/i) || body.match(/data-giveaway-complete-date=["']([^"']+)["']/i);
+                        lines.push(`✅ ${url}\n    OK (${Math.round(body.length / 1024)} KB, ${ms} ms)\n    Mốc kết thúc: ${iso ? iso[1] : 'KHÔNG THẤY trong trang'}`);
                     } else {
                         let d = '';
                         try { d = (await r.json()).error || ''; } catch (e) {}
