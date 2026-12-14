@@ -160,7 +160,8 @@
             "https://samz.club/010726",
             "https://theasylum.club/010726",
             "https://drewunboxing.club/010726",
-            "https://tooyumi.club/010826"
+            "https://tooyumi.club/010826",
+            "https://gattouze.club/011126"
         ];
 
         // ===== Trạng thái theo từng card =====
@@ -304,6 +305,24 @@
             m = t.match(/(\d{1,4})\s*bilet\w*\s*(?:kadar|maksimum)/i);
             if (m) return parseInt(m[1]);
             return null;
+        }
+
+        // Bảng "Participant tickets" của giao diện mới: mỗi dòng có data-search-row,
+        // bên trong các ô club-dotted-1 theo thứ tự = [nick Steam, (nick Skin.club), số vé]
+        function parseTicketRows(html) {
+            const rows = [];
+            const parts = html.split('data-search-row="');
+            for (let i = 1; i < parts.length; i++) {
+                let chunk = parts[i];
+                const stop = chunk.indexOf('data-table-search-empty');
+                if (stop >= 0) chunk = chunk.slice(0, stop);
+                const cells = [...chunk.matchAll(/club-dotted-1">([^<]*)<\/div>/g)].map(m => decodeEntities(m[1]).trim());
+                if (cells.length < 2) continue;
+                const tickets = parseInt(cells[cells.length - 1], 10);
+                if (isNaN(tickets)) continue;
+                rows.push({ name: cells[0], tickets });
+            }
+            return rows;
         }
 
         // ===== Lưu cài đặt =====
@@ -578,8 +597,12 @@
                 const foldText = foldAccents(cleanText); // bản không dấu, dùng cho Cost vé / mã code / vé tối đa
 
                 // 1. Giải & vé
-                const prizeMatch = cleanText.match(/\$\s*([0-9,]+)/) || cleanText.match(/prize.*?(?:pool)?.*?(?:is)?\s*([0-9,]+)/i);
-                const ticketsMatch = cleanText.match(/(\d{1,5})\s*\/\s*(\d{1,5})/);
+                // Giao diện mới: "giveaway prize pool $600" và "tickets left 618/800"
+                const prizeMatch = cleanText.match(/pool[^$0-9]{0,40}\$\s*([0-9][0-9,]*)/i)
+                                || cleanText.match(/\$\s*([0-9,]+)/)
+                                || cleanText.match(/prize.*?(?:pool)?.*?(?:is)?\s*([0-9,]+)/i);
+                const ticketsMatch = cleanText.match(/(?:left|restantes?|kalan\w*|المتبقية)\s*(\d{1,5})\s*\/\s*(\d{1,5})/i)
+                                  || cleanText.match(/(\d{1,5})\s*\/\s*(\d{1,5})/);
 
                 // 1b. Nạp tối thiểu / mã code / số vé tối đa mỗi người (Step 2 & Step 3 của trang)
                 const minCost = findMinCost(foldText);
@@ -595,13 +618,20 @@
                 if (promoCode) promoCodes[index] = promoCode; else delete promoCodes[index];
 
                 // 2. Mốc thời gian kết thúc -> lưu lại để đồng hồ tự chạy mỗi giây
+                // Giao diện mới: mốc ISO có múi giờ rõ ràng (vd 2026-12-17T23:59:00+00:00) -> đồng hồ chính xác ở mọi múi giờ
+                const isoMatch = htmlText.match(/data-countdown[\w-]*=["'](\d{4}-\d{2}-\d{2}T[^"']+)["']/i);
+                // Giao diện cũ: ngày + giờ rời nhau
                 const dateMatch = htmlText.match(/data-giveaway-complete-date=["']([^"']+)["']/i);
                 const timeMatch = htmlText.match(/data-giveaway-complete-time=["']([^"']+)["']/i);
 
                 delete targetTimes[index];
                 timeStatus[index] = "Ẩn hoàn toàn";
 
-                if (dateMatch) {
+                const isoTs = isoMatch ? Date.parse(isoMatch[1]) : NaN;
+                if (!isNaN(isoTs)) {
+                    targetTimes[index] = isoTs;
+                    delete timeStatus[index];
+                } else if (dateMatch) {
                     const dateStr = dateMatch[1];                       // vd "17.09.2026"
                     const timeStr = timeMatch ? timeMatch[1] : "00:00"; // vd "23:55"
                     const [day, month, year] = dateStr.split('.');
@@ -621,13 +651,25 @@
                 let activeNicksCount = 0;
                 let ticketDetails = [];
 
-                usernames.forEach(uname => {
-                    const safeName = uname.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-                    const userRegex = new RegExp(safeName + "[^0-9a-zA-Z]{1,30}(\\d{1,5})", "i");
-                    const userMatch = cleanText.match(userRegex);
+                const ticketRows = parseTicketRows(htmlText);
 
-                    if (userMatch) {
-                        const count = parseInt(userMatch[1]);
+                usernames.forEach(uname => {
+                    let count = null;
+                    if (ticketRows.length) {
+                        // Giao diện mới: tìm đúng dòng của nick (khớp hệt tên trước, không có thì khớp một phần)
+                        const low = uname.toLowerCase();
+                        const row = ticketRows.find(r => r.name.toLowerCase() === low)
+                                 || ticketRows.find(r => r.name.toLowerCase().includes(low));
+                        if (row) count = row.tickets;
+                    } else {
+                        // Dự phòng (giao diện cũ): tìm số đứng sau tên nick trong text
+                        const safeName = uname.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+                        const userRegex = new RegExp(safeName + "[^0-9a-zA-Z]{1,30}(\\d{1,5})", "i");
+                        const userMatch = cleanText.match(userRegex);
+                        if (userMatch) count = parseInt(userMatch[1]);
+                    }
+
+                    if (count !== null) {
                         totalMyTicketsCount += count;
                         activeNicksCount++;
                         ticketDetails.push({ name: uname, count });
@@ -638,8 +680,14 @@
 
                 // 4. Tỉ lệ thắng
                 let totalParticipants = 0;
+                // Giao diện mới có sẵn ô "Participants 37"; không có thì đếm số dòng của bảng vé
+                const partMeta = cleanText.match(/(?:participants?|participantes?|kat[iı]l[iı]mc[iı]\w*|المشاركون|المشاركين)\s*(\d{1,6})\b/i);
                 const tableRows = htmlText.match(/<tr\b[^>]*>/gi);
-                if (tableRows && tableRows.length > 1) {
+                if (partMeta) {
+                    totalParticipants = parseInt(partMeta[1]);
+                } else if (ticketRows.length) {
+                    totalParticipants = ticketRows.length;
+                } else if (tableRows && tableRows.length > 1) {
                     totalParticipants = tableRows.length - 1;
                 } else if (cleanText.match(/STEAM NICKNAME/i)) {
                     const listPart = cleanText.split(/STEAM NICKNAME/i)[1];
